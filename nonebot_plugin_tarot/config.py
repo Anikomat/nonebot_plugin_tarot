@@ -1,3 +1,5 @@
+import json
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, List, Set, Union
 
@@ -5,15 +7,11 @@ import httpx
 import nonebot
 from aiocache import cached
 from nonebot import logger
-from pydantic import BaseModel, Extra
-
-try:
-    import ujson as json
-except ModuleNotFoundError:
-    import json
+from PIL import Image
+from pydantic import BaseModel
 
 
-class PluginConfig(BaseModel, extra=Extra.ignore):
+class PluginConfig(BaseModel):
     '''
         Path of tarot images resource
     '''
@@ -29,8 +27,7 @@ class PluginConfig(BaseModel, extra=Extra.ignore):
 
 
 driver = nonebot.get_driver()
-tarot_config: PluginConfig = PluginConfig.parse_obj(
-    driver.config.dict(exclude_unset=True))
+tarot_config = nonebot.get_plugin_config(PluginConfig)
 
 
 class DownloadError(Exception):
@@ -53,7 +50,10 @@ class EventNotSupport(Exception):
 
 
 async def download_url(name: str, is_json: bool = False) -> Union[Dict[str, Any], bytes, None]:
-    url: str = "https://raw.fgit.ml/MinatoAquaCrews/nonebot_plugin_tarot/master/nonebot_plugin_tarot/" + name
+    url = (
+        "https://raw.githubusercontent.com/MinatoAquaCrews/"
+        "nonebot_plugin_tarot/master/nonebot_plugin_tarot/" + name
+    )
 
     async with httpx.AsyncClient() as client:
         for i in range(3):
@@ -64,7 +64,7 @@ async def download_url(name: str, is_json: bool = False) -> Union[Dict[str, Any]
 
                 return response.json() if is_json else response.content
 
-            except Exception:
+            except (httpx.HTTPError, ValueError):
                 logger.warning(
                     f"Error occurred when downloading {url}, {i+1}/3")
 
@@ -89,23 +89,26 @@ async def tarot_version_check() -> None:
             cur_version = data.get("version", 0)
 
     # Auto update check on startup if TAROT_AUTO_UPDATE
+    response = None
     if tarot_config.tarot_auto_update:
-        response: Dict[str, Any] = await download_url("tarot.json", is_json=True)
-    else:
-        response = None
+        response = await download_url("tarot.json", is_json=True)
 
     if response is None:
         if not tarot_json_path.exists():
             logger.warning("Tarot text resource missing! Please check!")
             raise ResourceError("Missing necessary resource: tarot.json!")
     else:
-        try:
-            version: float = response.get("version", 0)
-        except KeyError:
+        if (not isinstance(response, dict)
+                or not isinstance(response.get("version"), (int, float))
+                or not all(isinstance(response.get(key), dict) and response[key]
+                           for key in ("cards", "formations"))):
             logger.warning(
                 "Tarot text resource downloaded incompletely! Please check!")
+            if tarot_json_path.exists():
+                return
             raise DownloadError
 
+        version = response["version"]
         # Update when there is a newer version
         if version > cur_version:
             with tarot_json_path.open("w", encoding="utf-8") as f:
@@ -114,7 +117,7 @@ async def tarot_version_check() -> None:
                     f"Updated tarot.json, version: {cur_version} -> {version}")
 
 
-@cached(ttl=180)
+@cached(ttl=180, skip_cache_func=lambda result: result is None)
 async def get_tarot(_theme: str, _type: str, _name: str) -> Union[bytes, None]:
     '''
         Downloads tarot image and stores cache temporarily
@@ -123,11 +126,21 @@ async def get_tarot(_theme: str, _type: str, _name: str) -> Union[bytes, None]:
     logger.info(
         f"Downloading tarot image {_theme}/{_type}/{_name} from repo")
 
-    resource: str = "resource/" + f"{_theme}/{_type}/{_name}"
+    suffix = ".jpg" if _theme == "TouhouTarot" else ".png"
+    resource = f"resource/{_theme}/{_type}/{_name}{suffix}"
     data = await download_url(resource)
 
-    if data is None:
+    if not isinstance(data, bytes):
         logger.warning(
             f"Downloading tarot image {_theme}/{_type}/{_name} failed!")
+        return None
+
+    # Avoid caching HTML error pages returned with a successful HTTP status.
+    try:
+        with Image.open(BytesIO(data)) as image:
+            image.verify()
+    except (OSError, SyntaxError):
+        logger.warning(f"Invalid tarot image: {resource}")
+        return None
 
     return data

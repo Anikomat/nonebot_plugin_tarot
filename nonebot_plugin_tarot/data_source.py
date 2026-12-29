@@ -1,10 +1,11 @@
 import asyncio
+import json
 import random
 from io import BytesIO
 from pathlib import Path
-from typing import Dict, List, Tuple, Union
+from typing import Dict, List, Tuple, TypedDict, Union
 
-from nonebot.adapters.onebot.v11 import Bot, MessageSegment
+from nonebot.adapters.onebot.v11 import Bot, Message, MessageSegment
 from nonebot.adapters.onebot.v11.event import (GroupMessageEvent, MessageEvent,
                                                PrivateMessageEvent)
 from nonebot.matcher import Matcher
@@ -12,20 +13,23 @@ from PIL import Image
 
 from .config import EventNotSupport, ResourceError, get_tarot, tarot_config
 
-try:
-    import ujson as json
-except ModuleNotFoundError:
-    import json
+
+class Card(TypedDict):
+    name_cn: str
+    type: str
+    meaning: Dict[str, str]
+    pic: str
 
 
-def chain_reply(bot: Bot,
-                chain: List[Dict[str, Union[str, Dict[str, Union[str, MessageSegment]]]]],
-                msg: MessageSegment
-                ) -> List[Dict[str, Union[str, Dict[str, Union[str, MessageSegment]]]]]:
-    data = {
+ForwardNode = Dict[str, Union[str, Dict[str, Union[str, Message]]]]
+
+
+def chain_reply(bot: Bot, chain: List[ForwardNode],
+                msg: Message) -> List[ForwardNode]:
+    data: ForwardNode = {
         "type": "node",
         "data": {
-            "name": list(tarot_config.nickname)[0],
+            "name": next(iter(tarot_config.nickname), "Bot"),
             "uin": bot.self_id,
             "content": msg
         },
@@ -117,7 +121,7 @@ class Tarot:
                 await matcher.finish(msg_body)
 
             if isinstance(event, PrivateMessageEvent):
-                if i < cards_num:
+                if i < cards_num - 1:
                     await matcher.send(msg_header + msg_body)
                 else:
                     await matcher.finish(msg_header + msg_body)
@@ -134,10 +138,10 @@ class Tarot:
             else:
                 raise EventNotSupport
 
-        if self.is_chain_reply:
+        if isinstance(event, GroupMessageEvent) and self.is_chain_reply:
             await bot.send_group_forward_msg(group_id=event.group_id, messages=chain)
 
-    async def onetime_divine(self) -> MessageSegment:
+    async def onetime_divine(self) -> Union[Message, MessageSegment]:
         '''
             One-time divination.
         '''
@@ -161,11 +165,8 @@ class Tarot:
         '''
         self.is_chain_reply = new_state
 
-    def _random_cards(self,
-                      all_cards: Dict[str, Dict[str, Dict[str, Union[str, Dict[str, str]]]]],
-                      theme: str,
-                      num: int = 1
-                      ) -> List[Dict[str, Union[str, Dict[str, str]]]]:
+    def _random_cards(self, all_cards: Dict[str, Card],
+                      theme: str, num: int = 1) -> List[Card]:
         '''
             Iterate the sub directory, get the subset of cards
         '''
@@ -174,27 +175,23 @@ class Tarot:
         if len(sub_types) < 1:
             raise ResourceError(f"本地塔罗牌主题 {theme} 为空！请检查资源！")
 
-        subset: Dict[str, Dict[str, Union[str, Dict[str, str]]]] = {
+        subset = {
             k: v for k, v in all_cards.items() if v.get("type") in sub_types
         }
 
         # 2. Random sample the cards according to the num
         cards_index: List[str] = random.sample(list(subset), num)
-        cards_info: List[Dict[str, Union[str, Dict[str, str]]]] = [
-            v for k, v in subset.items() if k in cards_index]
-
-        return cards_info
+        return [v for k, v in subset.items() if k in cards_index]
 
     async def _get_text_and_image(self,
                                   theme: str,
-                                  card_info: Dict[str,
-                                                  Union[str, Dict[str, str]]]
-                                  ) -> Tuple[bool, MessageSegment]:
+                                  card_info: Card
+                                  ) -> Tuple[bool, Union[Message, MessageSegment]]:
         '''
             Get a tarot image & text arrcording to the "card_info"
         '''
-        _type: str = card_info.get("type")
-        _name: str = card_info.get("pic")
+        _type = card_info["type"]
+        _name = card_info["pic"]
         img_name: str = ""
         img_dir: Path = tarot_config.tarot_path / theme / _type
 
@@ -208,27 +205,27 @@ class Tarot:
                 if data is None:
                     return False, MessageSegment.text("图片下载出错，请重试或将资源部署本地……")
 
-                img: Image.Image = Image.open(BytesIO(data))
+                source: Union[BytesIO, Path] = BytesIO(data)
             else:
                 # In user's theme, then raise ResourceError
                 raise ResourceError(
                     f"Tarot image {theme}/{_type}/{_name} doesn't exist! Make sure the type {_type} is complete.")
         else:
-            img: Image.Image = Image.open(img_dir / img_name)
+            source = img_dir / img_name
 
         # 3. Choose up or down
-        name_cn: str = card_info.get("name_cn")
-        if random.random() < 0.5:
-            # 正位
-            meaning: str = card_info.get("meaning").get("up")
-            msg = MessageSegment.text(f"「{name_cn}正位」「{meaning}」\n")
-        else:
-            meaning: str = card_info.get("meaning").get("down")
-            msg = MessageSegment.text(f"「{name_cn}逆位」「{meaning}」\n")
-            img = img.rotate(180)
-
+        name_cn = card_info["name_cn"]
         buf = BytesIO()
-        img.save(buf, format='png')
+        with Image.open(source) as img:
+            if random.random() < 0.5:
+                meaning = card_info["meaning"]["up"]
+                msg = MessageSegment.text(f"「{name_cn}正位」「{meaning}」\n")
+                img.save(buf, format="PNG")
+            else:
+                meaning = card_info["meaning"]["down"]
+                msg = MessageSegment.text(f"「{name_cn}逆位」「{meaning}」\n")
+                img.transpose(Image.Transpose.ROTATE_180).save(
+                    buf, format="PNG")
 
         return True, msg + MessageSegment.image(buf)
 

@@ -5,36 +5,21 @@ on:
     branches:
       - master
 
-  pull_request:
-    types: [opened, reopened, synchronize]
-
 permissions:
-  contents: read
+  contents: write
+  pull-requests: read
 
 jobs:
   update_release_draft:
-    permissions:
-      # write permission is required to create a github release
-      contents: write
     runs-on: ubuntu-latest
-
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - run: echo "TAG_NAME=v$(uv version --short)" >> "$GITHUB_ENV"
+
+      - uses: release-drafter/release-drafter@v8
         with:
-          ref: master
-
-      - name: Setup Poetry
-        uses: Gr1N/setup-poetry@v8
-
-      - name: Update poetry.lock
-        run: poetry update --lock
-
-      - run: echo "TAG_NAME=v$(poetry version -s)" >> $GITHUB_ENV
-
-      - uses: release-drafter/release-drafter@v5
-        with:
+          token: ${{ secrets.ORG_TOKEN }}
           name: ${{ env.TAG_NAME }}
           tag: ${{ env.TAG_NAME }}
           publish: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.ORG_TOKEN }}
