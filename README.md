@@ -13,7 +13,7 @@ _🔮 塔罗牌 🔮_
   </a>
 
   <a href="https://github.com/nonebot/nonebot2">
-    <img src="https://img.shields.io/badge/nonebot2-2.0.0b3+-green">
+    <img src="https://img.shields.io/badge/nonebot2-2.2.1+-green">
   </a>
 
   <a href="https://github.com/MinatoAquaCrews/nonebot_plugin_tarot/releases/tag/v0.4.0.post4">
@@ -42,7 +42,14 @@ _“许多傻瓜对千奇百怪的迷信说法深信不疑：象牙、护身符�
 
 🧰 [v0.4.0.post4](https://github.com/MinatoAquaCrews/nonebot_plugin_tarot/releases/tag/v0.4.0.post4)
 
-⚠ 适配nonebot2-2.0.0b3+
+支持 Python 3.8 及以上版本，安装时会自动选择兼容的依赖。
+
+| Python      | NoneBot 最低版本 | Pillow 最低版本 |
+| ----------- | ---------------- | --------------- |
+| 3.8         | 2.2.1            | 10.4.0          |
+| 3.9         | 2.4.4            | 11.3.0          |
+| 3.10        | 2.5.0            | 12.3.0          |
+| 3.11 及以上 | 2.6.0            | 13.0.0          |
 
 👉 [如何添加新的塔罗牌主题资源？](./How-to-add-new-tarot-theme.md)欢迎贡献！🙏
 
@@ -60,11 +67,19 @@ _“许多傻瓜对千奇百怪的迷信说法深信不疑：象牙、护身符�
 
    ⚠ 请为塔罗牌资源分配单独的目录存放！即某一目录下仅有塔罗牌的所有资源。[#26](https://github.com/MinatoAquaCrews/nonebot_plugin_tarot/issues/26)
 
-3. 启动时，插件会自动下载repo中最新的 `tarot.json` 文件，`tarot.json` 不一定随插件版本更新；
+3. 安装包内含 `tarot.json`。开启 `TAROT_AUTO_UPDATE` 后，插件会在启动时检查并下载新版 `tarot.json`。
 
 4. 图片资源可选择**不部署在本地**，插件会自动尝试从repo中下载缓存。
 
-   ⚠ 使用 `raw.fgit.ml` 进行下载，不确保次次成功
+   ⚠ 在线下载需要访问 `raw.githubusercontent.com`。如果无法访问，请将图片资源部署到本地。
+
+## 本地开发
+
+```shell
+uv sync --locked
+uv run --locked pytest
+uv build
+```
 
 ## 命令
 
